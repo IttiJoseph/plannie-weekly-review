@@ -1,0 +1,12 @@
+# Local-only — Figma reference screenshots, not part of the prototype
+Screenshots/
+
+# Internal design brief, not for public sharing
+plannie-weekly-review-prompt.md
+
+# Claude Code session state
+.claude/
+
+# OS junk
+.DS_Store
+Thumbs.db

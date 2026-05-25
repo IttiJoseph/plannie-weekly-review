@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1200" />
+<title>Plannie — Week in Review</title>
+<!--
+  Plannie "Week in Review" clickable prototype.
+  State machine (in STATES order, index 0..7):
+    0 calendar_idle   1 review_popover   2 review_report     3 plan_mode_empty
+    4 ai_filling      5 ai_question_1    6 ai_question_2     7 plan_confirmed
+  Reviewer ← Back / Next → control is fixed bottom-center, separate from in-product CTAs.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<style>
+  /* All tokens sourced from Figma `get_design_context` on the URLs the designer supplied. */
+  :root {
+    /* Text */
+    --color-text-primary: #1A1A1A;
+    --color-text-primary-alt: #202020;
+    --color-text-secondary: #666666;
+    --color-text-tertiary: #A8A8A8;
+    --color-text-on-brand: #FFFFFF;
+    /* Surfaces */
+    --color-bg-app: #FFFFFF;
+    --color-bg-nav: #FFF8F1;        /* Brand Desaturated */
+    --color-bg-menu: #FAFAFA;       /* Menu Color */
+    --color-bg-brand-soft: #FDECDC; /* Brand Ultra Light */
+    /* Borders */
+    --color-border: #EEEEEE;        /* TD Light/Divider/Primary */
+    --color-border-strong: #E5E5E5; /* Divider */
+    /* Brand */
+    --color-brand: #E28300;         /* Brand Color */
+    /* Status / meta */
+    --color-success: #299438;       /* Meta Color 4 */
+    --color-overdue: #DB4035;       /* Meta Color 2 */
+    --color-destructive: #B03D32;
+    --color-priority-p1: #DB4035;
+    --color-priority-p2: #FF9933;
+    --color-priority-p3: #246FE0;
+    --color-priority-p4: #999999;
+    --color-info: #138DF0;          /* Meta Color 6 */
+    --color-meta-pink: #B8255F;     /* Meta Color 1 */
+    --color-meta-orange: #FF9933;   /* Meta Color 3 */
+    /* Shadows */
+    --shadow-popover: 0px 4px 4px -1px rgba(12,12,13,0.1), 0px 4px 4px -1px rgba(12,12,13,0.05);
+    --shadow-action-bar: 0px 2px 7px 0px rgba(176,160,196,0.61);
+    --shadow-dialog: 0px 1px 2px 0px rgba(0,0,0,0.11), 0px 1px 8px 1px rgba(0,0,0,0.15);
+    /* Radii */
+    --radius-event: 5px;
+    --radius-button-sm: 7px;
+    --radius-button: 8px;
+    --radius-card: 10px;
+    --radius-action-bar: 13px;
+    /* Type tokens (Roboto from Figma — overrides prompt's Inter) */
+    --font-body: 'Roboto', sans-serif;
+  }
+  html, body {
+    font-family: var(--font-body);
+    font-variation-settings: 'wdth' 100;
+    background: #F5F5F5; /* light gray surround behind the 1200×800 canvas */
+    color: var(--color-text-primary);
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+    min-width: 1248px; /* canvas (1200) + 24px padding each side */
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  /* React root: stacks the canvas + reviewer stepper as a centered column */
+  #root {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  * { box-sizing: border-box; }
+  button { font-family: inherit; cursor: pointer; }
+
+  /* Body/regular: Roboto Regular 13/15, tracking -0.04 */
+  .t-body    { font: 400 13px/15px var(--font-body); letter-spacing: -0.04px; }
+  .t-body-b  { font: 600 13px/15px var(--font-body); letter-spacing: -0.04px; }
+  .t-cap     { font: 400 12px/14px var(--font-body); letter-spacing: 0.01px; }
+  .t-cap-b   { font: 500 12px/14px var(--font-body); letter-spacing: 0.01px; }
+  .t-display { font: 700 18px/22px var(--font-body); letter-spacing: -0.53px; }
+  .t-metric  { font: 700 24px/34px var(--font-body); letter-spacing: -0.53px; }
+
+  /* AI glow border (state 5+ — inset, lives inside the calendar) */
+  .ai-glow {
+    box-shadow:
+      inset 0 0 0 2px rgba(226,131,0,0.85),
+      inset 0 0 28px 6px rgba(255,153,51,0.45),
+      inset 0 0 60px 14px rgba(253,236,220,0.55);
+    transition: box-shadow 300ms ease;
+  }
+  .ai-glow-off { box-shadow: none; transition: box-shadow 300ms ease; }
+
+  /* Event entrance animation (state 5 staggered placement) */
+  @keyframes evIn { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+  /* Fade-in for any state */
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes popIn  { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  .state-fade-in { animation: fadeIn 220ms ease both; }
+  .pop-in { animation: popIn 220ms ease both; }
+  .toast-in { animation: toastIn 280ms ease both; }
+
+  /* Pill hover lift */
+  .pill-lift { transition: transform 180ms ease, box-shadow 180ms ease; }
+  .pill-lift:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(226,131,0,0.22); }
+
+  /* Reviewer stepper — sits below the canvas in the centered body flex column */
+  .reviewer-chrome {
+    background: rgba(20,20,22,0.86); color: #fff; backdrop-filter: blur(6px);
+    border-radius: 999px; padding: 6px 10px; display: inline-flex; align-items: center; gap: 6px;
+    font: 500 12px/14px var(--font-body); letter-spacing: 0.01px;
+  }
+  .reviewer-chrome button { color: #fff; padding: 4px 8px; border-radius: 999px; background: transparent; border: 0; display: inline-flex; align-items: center; gap: 4px; }
+  .reviewer-chrome button:hover { background: rgba(255,255,255,0.12); }
+  .reviewer-chrome .stateLabel { padding: 0 4px; min-width: 130px; text-align: center; opacity: 0.9; }
+
+  /* Hide native scrollbars but keep scrolling on calendar */
+  .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.12); border-radius: 999px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ai-glow, .pill-lift { transition: none; }
+    .state-fade-in, .pop-in, .toast-in { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useMemo, Fragment } = React;
+
+/* ============================================================== */
+/* STATE MACHINE                                                  */
+/* ============================================================== */
+const STATES = [
+  'calendar_idle',
+  'review_popover',
+  'review_report',
+  'plan_mode_empty',
+  'ai_filling',
+  'ai_question_1',
+  'ai_question_2',
+  'plan_confirmed',
+];
+const STATE_LABELS = {
+  calendar_idle:   '1 · Calendar',
+  review_popover:  '2 · Review popover',
+  review_report:   '3 · Weekly Review',
+  plan_mode_empty: '4 · Plan next week',
+  ai_filling:      '5 · AI filling',
+  ai_question_1:   '6 · AI question 1/2',
+  ai_question_2:   '7 · AI question 2/2',
+  plan_confirmed:  '8 · Plan confirmed',
+};
+
+/* ============================================================== */
+/* DATA — Nora's week                                             */
+/* ============================================================== */
+// day: 0=Mon..4=Fri; start/end in hours (decimal)
+// state: 'done' | 'meeting' | 'recurring' | 'open'
+const thisWeekEvents = [
+  // Monday — pair design + onboarding work
+  { day: 0, start: 8,    end: 9.5,  title: 'Workout plan',                     state: 'recurring' },
+  { day: 0, start: 10,   end: 11,   title: 'Mapped activation funnel',         state: 'done' },
+  { day: 0, start: 11,   end: 12,   title: 'Pair-design session with Mika',    state: 'done' },
+  { day: 0, start: 13,   end: 14,   title: 'Workout plan',                     state: 'recurring' },
+  { day: 0, start: 15,   end: 16,   title: 'Finalized onboarding flow spec',   state: 'done' },
+  // Tuesday — high-output afternoon
+  { day: 1, start: 8,    end: 9,    title: 'Onboarding empty state copy review', state: 'done' },
+  { day: 1, start: 10,   end: 11,   title: 'Wrote brief — notifications rework', state: 'done' },
+  { day: 1, start: 13,   end: 14,   title: 'Product launch',                   state: 'recurring' },
+  // Wednesday — high-output afternoon
+  { day: 2, start: 10,   end: 11,   title: 'Reviewed PR — settings redesign',  state: 'done' },
+  { day: 2, start: 12,   end: 13,   title: 'Reply to comments',                state: 'done' },
+  { day: 2, start: 12.5, end: 13.5, title: 'Reply to comments',                state: 'done' },
+  // Thursday
+  { day: 3, start: 8,    end: 9,    title: '1:1 Nora x Mika',                  state: 'meeting' },
+  { day: 3, start: 11,   end: 11.5, title: 'Resolve comments + 1 more',        state: 'done' },
+  { day: 3, start: 9,    end: 10,   title: '1:1 Nora x Tyler',                 state: 'meeting' },
+  { day: 3, start: 12,   end: 13,   title: 'Ran user interview',               state: 'done' },
+  { day: 3, start: 14,   end: 15,   title: 'Ran user interview',               state: 'done' },
+  // Friday
+  { day: 4, start: 9,    end: 10,   title: 'Drafted onboarding checklist',     state: 'done' },
+  { day: 4, start: 10,   end: 11,   title: 'Reply to comments',                state: 'done' },
+  { day: 4, start: 13,   end: 14,   title: 'Research Meeting',                 state: 'recurring' },
+  // Family dinner all week
+  { day: 0, start: 20, end: 21, title: 'Family dinner', state: 'recurring' },
+  { day: 1, start: 20, end: 21, title: 'Family dinner', state: 'recurring' },
+  { day: 2, start: 20, end: 21, title: 'Family dinner', state: 'recurring' },
+  { day: 3, start: 20, end: 21, title: 'Family dinner', state: 'recurring' },
+  { day: 4, start: 20, end: 21, title: 'Family dinner', state: 'recurring' },
+];
+
+// Next week (May 9-13) recurring events only — state 3 canvas
+const nextWeekRecurring = [
+  { day: 0, start: 8,  end: 9.5, title: 'Workout plan',     state: 'recurring' },
+  { day: 0, start: 13, end: 14,  title: 'Workout plan',     state: 'recurring' },
+  { day: 1, start: 13, end: 14,  title: 'Product launch',   state: 'recurring' },
+  { day: 3, start: 8,  end: 9,   title: '1:1 Nora x Mika',  state: 'meeting' },
+  { day: 3, start: 9,  end: 10,  title: '1:1 Nora x Tyler', state: 'meeting' },
+  { day: 4, start: 13, end: 14,  title: 'Research Meeting', state: 'recurring' },
+  { day: 0, start: 20, end: 21,  title: 'Family dinner',    state: 'recurring' },
+  { day: 1, start: 20, end: 21,  title: 'Family dinner',    state: 'recurring' },
+  { day: 2, start: 20, end: 21,  title: 'Family dinner',    state: 'recurring' },
+  { day: 3, start: 20, end: 21,  title: 'Family dinner',    state: 'recurring' },
+  { day: 4, start: 20, end: 21,  title: 'Family dinner',    state: 'recurring' },
+];
+
+// AI-placed tasks — animated in during state 5 (8 placements ~120ms apart)
+// Shared "non-morning" tasks — identical in both placements so React keeps the same DOM nodes
+const aiSharedTasks = [
+  { day: 0, start: 10,   end: 11,   title: 'Update competitive analysis doc', state: 'open',  bar: '#DB4035' },
+  { day: 0, start: 14,   end: 15.5, title: 'Share Q2 roadmap draft',          state: 'open',  bar: '#DB4035' },
+  { day: 1, start: 14.5, end: 15.5, title: 'Review analytics mockups',        state: 'open',  bar: '#DB4035' },
+  { day: 2, start: 14,   end: 15,   title: 'User research synthesis',         state: 'open',  bar: '#299438' },
+  { day: 3, start: 10,   end: 11.5, title: 'Notifications design crit',       state: 'open',  bar: '#299438' },
+  { day: 4, start: 10,   end: 11,   title: 'Update product changelog',        state: 'open',  bar: '#A8A8A8' },
+];
+
+// Initial (state 5 result, state 6 before Q1 answered) — Tue/Wed mornings have small fragments
+const aiInitialPlacement = [
+  ...aiSharedTasks,
+  { day: 1, start: 9,    end: 10,   title: 'PR review — analytics',        state: 'open', bar: '#138DF0' },
+  { day: 1, start: 10.5, end: 11,   title: 'Reply to design crit',         state: 'open', bar: '#299438' },
+  { day: 2, start: 9.5,  end: 10.5, title: 'Notion sync — Onboarding',     state: 'open', bar: '#138DF0' },
+  { day: 2, start: 11,   end: 11.5, title: 'Standup notes',                state: 'open', bar: '#A8A8A8' },
+];
+
+// After Q1 Option 1 — Deep Work blocks at Tue/Wed 9–11, fragments relocate to 11–12.5 (no overlap)
+const aiFinalPlacement = [
+  ...aiSharedTasks,
+  { day: 1, start: 9,    end: 11,   title: 'Deep work — Settings v2 IA',   state: 'open', bar: '#138DF0' },
+  { day: 1, start: 11,   end: 12,   title: 'PR review — analytics',        state: 'open', bar: '#138DF0' },
+  { day: 1, start: 12,   end: 12.5, title: 'Reply to design crit',         state: 'open', bar: '#299438' },
+  { day: 2, start: 9,    end: 11,   title: 'Deep work — Onboarding v2',    state: 'open', bar: '#138DF0' },
+  { day: 2, start: 11,   end: 12,   title: 'Notion sync — Onboarding',     state: 'open', bar: '#138DF0' },
+  { day: 2, start: 12,   end: 12.5, title: 'Standup notes',                state: 'open', bar: '#A8A8A8' },
+];
+
+// State 5 staggers the initial placement
+const aiPlacedTasks = aiInitialPlacement;
+
+const overdueTasks = [
+  { id: 'overdue-1', title: 'Update competitive analysis doc',         description: 'Research',  due: '2nd May', aiInsight: 'This has been deferred 3 times. Maybe drop or break it down.' },
+  { id: 'overdue-2', title: 'Share Q2 roadmap draft with leadership',  description: 'Strategy',  due: '2nd May', aiInsight: 'Leadership review window closes Friday. Consider prioritizing.' },
+  { id: 'overdue-3', title: 'Review analytics dashboard mockups',      description: 'Analytics', due: '2nd May', aiInsight: null },
+];
+
+const unassignedTasks = [
+  { id: 'un-1', title: 'Settings v2 — refine settings IA', description: 'Settings v2' },
+  { id: 'un-2', title: 'User research synthesis',          description: 'Research' },
+  { id: 'un-3', title: 'Notifications design crit',        description: 'Notifications' },
+  { id: 'un-4', title: 'Onboarding empty state v2',        description: 'User Onboarding' },
+  { id: 'un-5', title: 'Update product changelog',         description: 'Misc' },
+];
+
+/* ============================================================== */
+/* ICONS                                                          */
+/* ============================================================== */
+function Icon({ name, size = 16, color = 'currentColor', className = '', style }) {
+  const inner = {
+    inbox:        <><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13l3.5 7v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8z"/></>,
+    calendar:     <><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></>,
+    checkSquare:  <><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></>,
+    review:       <><path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/></>,
+    plus:         <><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></>,
+    search:       <><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></>,
+    panel:        <><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></>,
+    x:            <><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>,
+    chevronLeft:  <polyline points="15 18 9 12 15 6"/>,
+    chevronRight: <polyline points="9 18 15 12 9 6"/>,
+    chevronDown:  <polyline points="6 9 12 15 18 9"/>,
+    expand:       <><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></>,
+    sparkles:     <><path d="M12 3l1.6 4.5L18 9.2l-4.4 1.5L12 15l-1.6-4.3L6 9.2l4.4-1.7z"/><path d="M19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8z"/></>,
+    circle:       <circle cx="12" cy="12" r="9"/>,
+    circleCheck:  <><circle cx="12" cy="12" r="9"/><polyline points="9 12 12 15 16 10"/></>,
+    arrowLeft:    <><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></>,
+    arrowRight:   <><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></>,
+    undo:         <><polyline points="1 4 1 10 7 10"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10"/></>,
+  };
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} style={style}>{inner[name]}</svg>
+  );
+}
+
+/* ============================================================== */
+/* LEFT NAV                                                       */
+/* ============================================================== */
+const NAV_PRIMARY = [
+  { icon: 'inbox',       label: 'Inbox' },
+  { icon: 'calendar',    label: 'Calendar', selected: true },
+  { icon: 'checkSquare', label: 'Todos' },
+  { icon: 'review',      label: 'Weekly Review', dot: true },
+];
+const NAV_FAVORITES = [
+  { color: '#B8255F', label: "Nora's Tasks" },
+  { color: '#B8255F', label: 'Nora' },
+  { color: '#FF9933', label: 'Mika' },
+  { color: '#299438', label: 'Akari' },
+  { color: '#138DF0', label: 'Emma' },
+];
+
+function LeftNav({ collapsed }) {
+  if (collapsed) {
+    return (
+      <aside className="shrink-0 flex flex-col items-center pt-3 gap-2 transition-all duration-300" style={{ height: 800, background: 'var(--color-bg-nav)', borderRight: '1px solid var(--color-border)', width: 48 }}>
+        {NAV_PRIMARY.map((n, i) => (
+          <button key={i} title={n.label} className="w-8 h-8 flex items-center justify-center rounded-md relative hover:bg-black/5" style={n.selected ? { background: '#FFE6CC' } : null}>
+            <Icon name={n.icon} size={16} color={n.selected ? 'var(--color-brand)' : 'var(--color-text-primary)'} />
+            {n.dot && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full" style={{ background: 'var(--color-brand)' }} />}
+          </button>
+        ))}
+      </aside>
+    );
+  }
+  return (
+    <aside className="shrink-0 flex flex-col p-3 gap-1 transition-all duration-300" style={{ height: 800, background: 'var(--color-bg-nav)', borderRight: '1px solid var(--color-border)', width: 232 }}>
+      {NAV_PRIMARY.map((n, i) => (
+        <button key={i} className="h-8 flex items-center gap-1.5 px-1.5 rounded-lg hover:bg-black/5" style={n.selected ? { background: '#FFE6CC' } : null}>
+          <span className="w-6 h-6 flex items-center justify-center"><Icon name={n.icon} size={16} color={n.selected ? 'var(--color-brand)' : 'var(--color-text-primary)'} /></span>
+          <span className="t-body flex-1 text-left">{n.label}</span>
+          {n.dot && <span className="w-1.5 h-1.5 rounded-full mr-2" style={{ background: 'var(--color-brand)' }} />}
+        </button>
+      ))}
+      <div className="px-2 pt-4 pb-1 t-cap-b" style={{ color: 'var(--color-text-secondary)' }}>Favorites</div>
+      {NAV_FAVORITES.map((f, i) => (
+        <button key={i} className="h-8 flex items-center gap-1.5 px-1.5 rounded-lg hover:bg-black/5">
+          <span className="w-6 h-6 flex items-center justify-center">
+            <span className="w-4 h-4 rounded-sm flex items-center justify-center" style={{ background: f.color }}>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            </span>
+          </span>
+          <span className="t-body flex-1 text-left">{f.label}</span>
+        </button>
+      ))}
+    </aside>
+  );
+}
+
+/* ============================================================== */
+/* CALENDAR                                                       */
+/* ============================================================== */
+const HOURS = Array.from({ length: 15 }, (_, i) => 6 + i); // 06..20
+const HOUR_PX = 46; // 15 h × 46 px = 690 px → fits in the ~698 px grid area of the 800 px canvas
+const TIME_GUTTER = 56;
+const DAYS_THIS = ['Mon|2', 'Tue|3', 'Wed|4', 'Thu|5', 'Fri|6'];
+const DAYS_NEXT = ['Mon|9', 'Tue|10', 'Wed|11', 'Thu|12', 'Fri|13'];
+
+function CalendarHeader({ days, todayCol, monthLabel = 'May 2026' }) {
+  return (
+    <div className="flex items-center pl-6 pr-6 py-4 gap-6">
+      <div className="flex items-baseline gap-1.5 shrink-0">
+        <h1 className="t-display" style={{ fontSize: 26, lineHeight: '30px' }}>May</h1>
+        <span className="t-body" style={{ color: 'var(--color-text-secondary)', fontSize: 22, lineHeight: '26px' }}>2026</span>
+      </div>
+      <div className="flex-1" />
+      <button className="flex items-center gap-1 h-7 px-2 rounded-lg border" style={{ borderColor: 'var(--color-border-strong)' }}>
+        <span className="t-cap-b" style={{ color: 'var(--color-text-primary)' }}>Work week</span>
+        <Icon name="chevronDown" size={12} color="var(--color-text-secondary)" />
+      </button>
+      <div className="flex items-center h-7 rounded-lg border" style={{ borderColor: 'var(--color-border-strong)' }}>
+        <button className="w-7 h-7 flex items-center justify-center"><Icon name="chevronLeft" size={12} color="var(--color-text-secondary)" /></button>
+        <span className="px-2 t-cap-b">Today</span>
+        <button className="w-7 h-7 flex items-center justify-center"><Icon name="chevronRight" size={12} color="var(--color-text-secondary)" /></button>
+      </div>
+    </div>
+  );
+}
+
+function CalendarDayHeader({ days, todayCol }) {
+  return (
+    <div className="flex items-center border-b" style={{ borderColor: 'var(--color-border-strong)' }}>
+      <div style={{ width: TIME_GUTTER }} />
+      {days.map((d, i) => {
+        const [w, num] = d.split('|');
+        const isToday = i === todayCol;
+        return (
+          <div key={i} className="flex-1 flex items-center justify-center gap-2 py-3">
+            <span className="t-body" style={{ color: 'var(--color-text-secondary)' }}>{w}</span>
+            {isToday ? (
+              <span className="px-1.5 py-0.5 rounded text-white t-body-b" style={{ background: 'var(--color-brand)' }}>{num}</span>
+            ) : (
+              <span className="t-body-b" style={{ color: 'var(--color-text-primary)' }}>{num}</span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CalendarEvent({ ev, animIn = false, delay = 0, dim = false }) {
+  // Chip envelope matches Figma Event-Month (58588:17138) and Tasks-Week (58588:17194):
+  // shared bg #FAFAFA, 5px radius, 5/7px padding, gap:3px, Roboto Medium 12/14 #1A1A1A.
+  // Leading indicator differs by `state`.
+  const top = (ev.start - 6) * HOUR_PX + 2;
+  const height = Math.max(20, (ev.end - ev.start) * HOUR_PX - 4);
+  const isMeeting = ev.state === 'meeting' || ev.state === 'recurring';
+  const isDone = ev.state === 'done';
+  const dotColor = ev.bar || 'var(--color-brand)';
+  return (
+    <div
+      className="absolute rounded-[5px] flex items-center select-none"
+      style={{
+        top, height, left: 4, right: 4,
+        padding: '5px 7px',
+        gap: 3,
+        background: 'var(--color-bg-menu)', // #FAFAFA — uniform across all event types per Figma
+        color: 'var(--color-text-primary)',
+        opacity: dim ? 0.55 : 1,
+        animation: animIn ? `evIn 400ms ${delay}ms ease both` : 'none',
+        transition: 'top 600ms ease, height 600ms ease',
+        overflow: 'hidden',
+      }}
+    >
+      <span className="shrink-0 flex items-center justify-center" aria-hidden>
+        {isMeeting ? (
+          // Figma Event-Month: 3px Calendar "dot"; rendered as a 6px filled disc for screen legibility
+          <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: dotColor }} />
+        ) : isDone ? (
+          // Figma Tasks-Week "Completed Yes": checked circle
+          <Icon name="circleCheck" size={12} color="var(--color-text-tertiary)" />
+        ) : (
+          // Figma Tasks-Week "Completed No": 16px outlined Completion Circle
+          <Icon name="circle" size={16} color={ev.bar || 'var(--color-text-tertiary)'} />
+        )}
+      </span>
+      <span style={{ font: '500 12px/14px var(--font-body)', letterSpacing: '0.01px', color: '#1A1A1A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ev.title}</span>
+    </div>
+  );
+}
+
+function CalendarGrid({ days, todayCol, events, animatedEvents = [], currentTimeRow, glowing, dimBaseEvents = false, extraOverlay }) {
+  return (
+    <div className="flex-1 flex flex-col bg-white relative" style={{ transition: 'all 300ms ease' }}>
+      <CalendarHeader days={days} />
+      <div className={"flex-1 relative " + (glowing ? 'ai-glow' : 'ai-glow-off')} style={{ overflow: 'hidden', background: 'white' }}>
+        <CalendarDayHeader days={days} todayCol={todayCol} />
+        <div className="flex relative scroll-thin" style={{ overflow: 'hidden' }}>
+          {/* Time gutter */}
+          <div style={{ width: TIME_GUTTER, position: 'relative', shrink: 0 }} className="shrink-0">
+            {HOURS.map(h => (
+              <div key={h} style={{ height: HOUR_PX }} className="relative">
+                <span className="absolute top-0 right-2 -translate-y-1/2 t-cap" style={{ color: currentTimeRow != null && Math.floor(currentTimeRow) === h ? 'var(--color-brand)' : 'var(--color-text-secondary)' }}>
+                  {String(h).padStart(2, '0')}:00
+                </span>
+              </div>
+            ))}
+          </div>
+          {/* Day columns */}
+          {days.map((_, dayIdx) => (
+            <div key={dayIdx} className="flex-1 relative border-l" style={{ borderColor: 'var(--color-border-strong)' }}>
+              {HOURS.map(h => (
+                <div key={h} className="border-b" style={{ borderColor: 'var(--color-border-strong)', height: HOUR_PX }} />
+              ))}
+              {events.filter(e => e.day === dayIdx).map((e) => (
+                <CalendarEvent key={e.title + '-' + e.day} ev={e} dim={dimBaseEvents} />
+              ))}
+              {animatedEvents.filter(e => e.day === dayIdx).map((e) => (
+                <CalendarEvent key={e.title + '-' + e.day} ev={e} animIn delay={0} />
+              ))}
+              {extraOverlay && extraOverlay(dayIdx)}
+            </div>
+          ))}
+          {/* Current time indicator */}
+          {currentTimeRow != null && (
+            <div className="absolute pointer-events-none" style={{ left: TIME_GUTTER, right: 0, top: (currentTimeRow - 6) * HOUR_PX, borderTop: '1.5px solid var(--color-brand)' }}>
+              <span className="absolute -left-1 -top-1 w-2 h-2 rounded-full" style={{ background: 'var(--color-brand)' }} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* FLOATING ACTION BAR                                            */
+/* ============================================================== */
+function FloatingActionBar() {
+  return (
+    <div className="absolute left-1/2 -translate-x-1/2 z-30" style={{ bottom: 22 }}>
+      <div className="flex items-center gap-2 px-2 py-2 pb-2.5" style={{ background: 'var(--color-bg-brand-soft)', border: '1px solid #fff', borderRadius: 'var(--radius-action-bar)', boxShadow: 'var(--shadow-action-bar)' }}>
+        <button className="h-9 px-1.5 rounded-[10px] flex items-center" style={{ background: 'var(--color-brand)' }}>
+          <Icon name="plus" size={14} color="white" />
+        </button>
+        <button className="h-9 w-9 flex items-center justify-center"><Icon name="search" size={16} color="var(--color-text-primary)" /></button>
+        <div className="w-px h-4" style={{ background: 'var(--color-border-strong)' }} />
+        <button className="h-9 w-9 flex items-center justify-center"><Icon name="panel" size={16} color="var(--color-text-primary)" /></button>
+        <button className="h-9 w-9 flex items-center justify-center overflow-hidden rounded-full">
+          <span className="w-6 h-6 rounded-full flex items-center justify-center text-white" style={{ background: 'linear-gradient(135deg, #B8255F, #E28300)' }}>
+            <span className="t-cap-b">N</span>
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* WEEKLY REVIEW PILL (State 1 — anchored Fri 14:00)              */
+/* ============================================================== */
+function WeeklyReviewPill({ onClick, onDismiss, selected }) {
+  return (
+    <button
+      onClick={onClick}
+      className="pill-lift absolute left-1 right-1 rounded-[5px] px-2 py-1.5 flex items-start gap-1.5 z-20"
+      style={{
+        top: (14 - 6) * HOUR_PX + 4, height: 46,
+        background: 'var(--color-bg-brand-soft)', textAlign: 'left',
+        border: selected ? '1.5px solid var(--color-brand)' : '1.5px solid transparent',
+        outline: 'none',
+      }}
+    >
+      <div className="flex-1">
+        <div className="t-cap-b" style={{ color: 'var(--color-text-primary)' }}>Weekly Review is ready!</div>
+        <div className="t-cap" style={{ color: 'var(--color-text-secondary)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Reflect on this week's tasks</div>
+      </div>
+      <span onClick={(e) => { e.stopPropagation(); onDismiss && onDismiss(); }} className="w-4 h-4 flex items-center justify-center rounded-sm shrink-0">
+        <Icon name="x" size={10} color="var(--color-text-secondary)" />
+      </span>
+    </button>
+  );
+}
+
+/* ============================================================== */
+/* MINI BAR CHART (popover)                                       */
+/* ============================================================== */
+function MiniBarChart({ values, labels }) {
+  const max = Math.max(...values);
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-end gap-2 px-1" style={{ height: 100 }}>
+        {values.map((v, i) => {
+          const h = Math.round((v / max) * 84);
+          return (
+            <div key={i} className="flex-1 flex items-end justify-center">
+              <div style={{ height: h, width: '100%', maxWidth: 28, background: 'var(--color-text-tertiary)', borderRadius: 12 }} />
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex gap-2 px-1">
+        {labels.map((l, i) => (
+          <div key={i} className="flex-1 text-center t-cap" style={{ color: 'var(--color-text-secondary)' }}>{l}</div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* WEEKLY REVIEW POPOVER (State 2)                                */
+/* ============================================================== */
+function WeeklyReviewPopover({ onOpenReview, onPlanNext, onClose }) {
+  return (
+    <div className="absolute pop-in z-40" style={{
+      top: 258, left: 688,
+      width: 318, background: 'white',
+      border: '1px solid var(--color-border-strong)',
+      borderRadius: 'var(--radius-button)', boxShadow: 'var(--shadow-popover)', padding: 15,
+    }}>
+      <div className="flex items-start justify-between">
+        <h2 className="t-display">Weekly Review</h2>
+        <div className="flex gap-1">
+          <button onClick={onOpenReview} className="w-6 h-6 flex items-center justify-center rounded"><Icon name="expand" size={14} color="var(--color-text-secondary)" /></button>
+          <button onClick={onClose} className="w-6 h-6 flex items-center justify-center rounded"><Icon name="x" size={14} color="var(--color-text-secondary)" /></button>
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 mt-2">
+        <span className="t-body" style={{ color: 'var(--color-text-secondary)' }}>2 – 6 May, 2026</span>
+        <span className="w-1 h-1 rounded-full" style={{ background: 'var(--color-text-tertiary)' }} />
+        <span className="t-body" style={{ color: 'var(--color-text-secondary)' }}>15 tasks across 4 projects</span>
+      </div>
+      <div className="rounded-[8px] mt-3 p-4" style={{ background: 'var(--color-bg-menu)' }}>
+        <div className="flex">
+          <div className="flex-1">
+            <div className="t-body-b" style={{ color: '#5f6368' }}>Completed</div>
+            <div className="t-metric" style={{ color: 'var(--color-success)' }}>12</div>
+          </div>
+          <div className="flex-1">
+            <div className="t-body-b" style={{ color: '#5f6368' }}>Overdue</div>
+            <div className="t-metric" style={{ color: 'var(--color-overdue)' }}>3</div>
+          </div>
+        </div>
+        <div className="mt-2">
+          <MiniBarChart values={[3, 5, 6, 3, 2]} labels={['M', 'T', 'W', 'T', 'F']} />
+        </div>
+      </div>
+      <ul className="mt-3 space-y-1.5">
+        <li className="flex items-start gap-2">
+          <span className="w-1 h-1 mt-2 rounded-full shrink-0" style={{ background: 'var(--color-text-tertiary)' }} />
+          <span className="t-body">Most tasks completed in <span style={{ color: 'var(--color-brand)' }}>#Onboarding</span> project</span>
+        </li>
+        <li className="flex items-start gap-2">
+          <span className="w-1 h-1 mt-2 rounded-full shrink-0" style={{ background: 'var(--color-text-tertiary)' }} />
+          <span className="t-body">2 / 3 overdue have been pending for 2 weeks</span>
+        </li>
+      </ul>
+      <div className="flex gap-2 mt-4">
+        <button onClick={onOpenReview} className="h-7 px-3 rounded-[8px] t-cap-b text-white" style={{ background: 'var(--color-brand)' }}>Open Review</button>
+        <button onClick={onPlanNext} className="h-7 px-3 rounded-[8px] t-cap-b bg-white" style={{ border: '1px solid rgba(0,0,0,0.1)' }}>Plan next week</button>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* WEEKLY REVIEW REPORT (State 3)                                 */
+/* ============================================================== */
+function HeroCard() {
+  return (
+    <div className="rounded-[10px] p-5 flex items-center gap-6" style={{ border: '1px solid var(--color-border-strong)', background: 'white' }}>
+      <p className="t-body flex-1" style={{ color: 'var(--color-text-primary)', fontSize: 15, lineHeight: '22px' }}>
+        You completed 12 of 15 tasks this week — a strong week. 3 slipped, but we've flagged them so you can re-plan or drop them when you're ready.
+      </p>
+      <div className="flex items-center gap-6">
+        <div>
+          <div className="t-body-b" style={{ color: '#5f6368' }}>Completed</div>
+          <div className="t-metric" style={{ color: 'var(--color-success)' }}>12</div>
+        </div>
+        <div>
+          <div className="t-body-b" style={{ color: '#5f6368' }}>Overdue</div>
+          <div className="t-metric" style={{ color: 'var(--color-overdue)' }}>3</div>
+        </div>
+        <RadialGauge size={80} stroke={10} value={0.8} color="var(--color-success)" trackColor="var(--color-overdue)" label="80%" />
+      </div>
+    </div>
+  );
+}
+
+function RadialGauge({ size = 64, stroke = 8, value, color = '#138DF0', trackColor = '#E5E5E5', label, arc = 'full' }) {
+  const r = (size - stroke) / 2;
+  if (arc === 'half') {
+    // 180° arc — left to right going over the top
+    const cx = size / 2;
+    const cy = size / 2;
+    const x1 = stroke / 2;
+    const x2 = size - stroke / 2;
+    const pathD = `M ${x1},${cy} A ${r},${r} 0 0 1 ${x2},${cy}`;
+    const arcLen = Math.PI * r;
+    const dash = value * arcLen;
+    const svgH = size / 2 + stroke;
+    return (
+      <div className="relative inline-flex flex-col items-center justify-end" style={{ width: size, height: svgH + 18 }}>
+        <svg width={size} height={svgH} viewBox={`0 0 ${size} ${svgH}`} style={{ overflow: 'visible' }}>
+          <path d={pathD} stroke={trackColor} strokeWidth={stroke} fill="none" strokeLinecap="round" />
+          <path d={pathD} stroke={color} strokeWidth={stroke} fill="none"
+            strokeDasharray={`${dash} ${arcLen}`} strokeLinecap="round" />
+        </svg>
+        {label && (
+          <span className="t-body-b" style={{ color: 'var(--color-text-secondary)', fontSize: 13, marginTop: 2 }}>{label}</span>
+        )}
+      </div>
+    );
+  }
+  const c = 2 * Math.PI * r;
+  const dash = value * c;
+  return (
+    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={trackColor} strokeWidth={stroke} fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={color} strokeWidth={stroke} fill="none"
+          strokeDasharray={`${dash} ${c}`} strokeLinecap="round"
+          transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      </svg>
+      {label && <span className="absolute t-body-b" style={{ color: 'var(--color-text-primary)' }}>{label}</span>}
+    </div>
+  );
+}
+
+function ProjectsCard() {
+  const rows = [
+    { color: 'var(--color-success)',     label: 'User Onboarding', done: 5, total: 5 },
+    { color: 'var(--color-info)',        label: 'Settings v2',     done: 3, total: 6 },
+    { color: 'var(--color-text-tertiary)', label: 'Research',      done: 2, total: 2 },
+    { color: 'var(--color-meta-orange)', label: 'Notifications',   done: 1, total: 2 },
+  ];
+  return (
+    <div className="rounded-[10px] p-5 relative" style={{ border: '1px solid var(--color-border-strong)', background: 'white' }}>
+      <div className="t-display" style={{ fontSize: 16, lineHeight: '20px' }}>Projects</div>
+      <div className="t-body mt-1.5" style={{ color: 'var(--color-text-secondary)' }}>You did most tasks in User Onboarding out of your 4 projects.</div>
+      <img src="./Overview/Chart.svg" alt="" className="block w-full mt-4" style={{ height: 'auto' }} />
+      <ul className="mt-4 space-y-2">
+        {rows.map((r, i) => (
+          <li key={i} className="flex items-center">
+            <span className="w-2 h-2 rounded-full mr-2" style={{ background: r.color }} />
+            <span className="t-body flex-1">{r.label}</span>
+            <span className="t-body" style={{ color: 'var(--color-text-secondary)' }}>{r.done} / {r.total} tasks</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function WhenWorkCard() {
+  return (
+    <div className="rounded-[10px] p-5 relative" style={{ border: '1px solid var(--color-border-strong)', background: 'white' }}>
+      <div className="t-display" style={{ fontSize: 16, lineHeight: '20px' }}>When work happened</div>
+      <div className="t-body mt-1.5" style={{ color: 'var(--color-text-secondary)' }}>Most completions between 12 to 6 PM on Tue and Wed.</div>
+      <img src="./Overview/Group 4.svg" alt="" className="block w-full mt-4" style={{ height: 'auto' }} />
+    </div>
+  );
+}
+
+function PriorityCard() {
+  return (
+    <div className="rounded-[10px] p-5 relative" style={{ border: '1px solid var(--color-border-strong)', background: 'white' }}>
+      <div className="t-display" style={{ fontSize: 16, lineHeight: '20px' }}>By priority</div>
+      <div className="t-body mt-1.5" style={{ color: 'var(--color-text-secondary)' }}>You were able to complete all your P2 tasks this week.</div>
+      <img src="./Overview/Charts.svg" alt="" className="block w-full mt-4" style={{ height: 'auto' }} />
+    </div>
+  );
+}
+
+function TeamCard() {
+  return (
+    <div className="rounded-[10px] p-5 relative" style={{ border: '1px solid var(--color-border-strong)', background: 'white' }}>
+      <div className="t-display" style={{ fontSize: 16, lineHeight: '20px' }}>Your reports</div>
+      <div className="t-body mt-1.5" style={{ color: 'var(--color-text-secondary)' }}>Here's how many tasks your reports completed:</div>
+      <img src="./Overview/Reports.svg" alt="" className="block w-full mt-4" style={{ height: 'auto' }} />
+    </div>
+  );
+}
+
+function WeeklyReviewReport({ onPlanNext, onClose }) {
+  return (
+    <div className="flex-1 overflow-auto scroll-thin pop-in" style={{ background: '#F5F5F5' }}>
+      <div className="px-10 pt-8 pb-12 max-w-[1180px] mx-auto">
+        {/* Top bar */}
+        <div className="flex items-start justify-between">
+          <div>
+            <h1 style={{ font: '700 28px/32px var(--font-body)', letterSpacing: '-0.6px' }}>Weekly Review</h1>
+            <div className="t-body mt-1" style={{ color: 'var(--color-text-secondary)' }}>2nd - 6th May, 2026</div>
+          </div>
+          <div className="flex items-center gap-4">
+            <button onClick={onPlanNext} className="h-8 px-3 rounded-[8px] t-cap-b text-white" style={{ background: 'var(--color-brand)' }}>Plan next week</button>
+            <button onClick={onClose} className="w-7 h-7 flex items-center justify-center"><Icon name="x" size={18} color="var(--color-text-primary)" /></button>
+          </div>
+        </div>
+        <div className="mt-6"><HeroCard /></div>
+        <div className="grid grid-cols-2 gap-4 mt-4">
+          <ProjectsCard />
+          <WhenWorkCard />
+          <PriorityCard />
+          <TeamCard />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* TASKS PANEL (states 3-7)                                       */
+/* ============================================================== */
+function TaskRow({ task, showDue, showHoverButtons, withCircle = true, prioColor = 'var(--color-text-tertiary)' }) {
+  const [hover, setHover] = useState(false);
+  return (
+    <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className="flex flex-col pt-2.5 pb-2 pl-2 pr-2 rounded-[6px]" style={{ borderBottom: '1px solid var(--color-border)' }}>
+      <div className="flex items-start gap-1.5">
+        {withCircle && <span className="mt-px shrink-0"><Icon name="circle" size={18} color={prioColor} /></span>}
+        <span className="t-body flex-1 truncate" style={{ color: 'var(--color-text-primary-alt)' }}>{task.title}</span>
+        {showHoverButtons && hover && (
+          <div className="flex gap-1">
+            <button className="h-6 px-2 rounded-md t-cap-b bg-white" style={{ border: '1px solid rgba(0,0,0,0.1)', color: 'var(--color-text-secondary)' }}>Defer</button>
+            <button className="h-6 px-2 rounded-md t-cap-b bg-white" style={{ border: '1px solid rgba(0,0,0,0.1)', color: 'var(--color-text-secondary)' }}>Delete</button>
+          </div>
+        )}
+      </div>
+      <div className="pl-7 t-cap" style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>{task.description}</div>
+      {showDue && task.due && (
+        <div className="pl-7 t-cap" style={{ color: 'var(--color-destructive)', marginTop: 2 }}>{task.due}</div>
+      )}
+    </div>
+  );
+}
+
+function AiInsightBlock({ children }) {
+  return (
+    <div className="ml-7 mt-1 mb-2 mr-2 rounded-[8px] flex items-start gap-2 p-2" style={{ background: 'var(--color-bg-nav)' }}>
+      <Icon name="sparkles" size={14} color="var(--color-brand)" />
+      <span className="t-cap italic" style={{ color: 'var(--color-text-primary)' }}>{children}</span>
+    </div>
+  );
+}
+
+function TasksPanel({ glowing, overdueState = 'open', onAutoSchedule }) {
+  const overdueEmpty = overdueState === 'empty';
+  const autoActive = glowing; // becomes disabled-looking while AI is filling
+  return (
+    <aside className="flex flex-col shrink-0 bg-white" style={{ width: 320, borderLeft: '1px solid var(--color-border-strong)' }}>
+      <div className="flex items-center justify-between px-4" style={{ height: 60 }}>
+        <h2 className="t-display" style={{ fontSize: 18 }}>Tasks</h2>
+        <button
+          disabled={autoActive}
+          onClick={onAutoSchedule}
+          className="h-7 px-3 rounded-full flex items-center gap-1.5"
+          style={{
+            background: autoActive ? 'var(--color-bg-brand-soft)' : 'white',
+            border: '1.5px solid var(--color-brand)',
+            opacity: autoActive ? 0.55 : 1,
+            cursor: autoActive ? 'default' : 'pointer',
+          }}
+        >
+          {autoActive ? (
+            <span
+              className="w-3.5 h-3.5 rounded-full animate-spin"
+              style={{ border: '2px solid var(--color-brand)', borderTopColor: 'transparent' }}
+              aria-label="Auto-scheduling"
+            />
+          ) : (
+            <Icon name="sparkles" size={14} color="var(--color-brand)" />
+          )}
+          <span className="t-cap-b" style={{ color: 'var(--color-text-primary)' }}>Auto schedule</span>
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto scroll-thin px-3">
+        {/* Overdue */}
+        <div className="pt-3 pb-1 t-cap-b" style={{ color: 'var(--color-text-secondary)' }}>
+          {overdueEmpty ? 'Overdue (0)' : 'Overdue (3)'}
+        </div>
+        {overdueEmpty ? (
+          <div className="mt-2 mb-3 rounded-[8px] flex items-center justify-center p-4 t-cap" style={{ background: 'var(--color-bg-nav)', color: 'var(--color-text-secondary)' }}>
+            All 3 handled
+          </div>
+        ) : (
+          overdueTasks.map((t, i) => (
+            <div key={t.id}>
+              <TaskRow task={t} showDue showHoverButtons={i === 0} prioColor="var(--color-priority-p3)" />
+              {t.aiInsight && <AiInsightBlock>{t.aiInsight}</AiInsightBlock>}
+            </div>
+          ))
+        )}
+
+        {/* Unassigned */}
+        <div className="pt-4 pb-1 t-cap-b" style={{ color: 'var(--color-text-secondary)' }}>Unassigned (5)</div>
+        {unassignedTasks.map((t) => (
+          <TaskRow key={t.id} task={t} prioColor="var(--color-text-tertiary)" />
+        ))}
+      </div>
+      <div className="p-4">
+        <button className="w-full h-9 rounded-[8px] flex items-center justify-center gap-2 text-white t-body-b" style={{ background: 'var(--color-brand)' }}>
+          <Icon name="plus" size={14} color="white" />
+          Add Task
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+/* ============================================================== */
+/* AI QUESTION DIALOG (states 5, 6)                                */
+/* ============================================================== */
+function AiQuestionDialog({ question, options, index, total, onAnswer, onSkip, onClose }) {
+  // Constrain to the calendar portion: collapsed LeftNav (48) on the left, TasksPanel (320) on the right
+  return (
+    <div className="absolute z-50 flex items-end justify-center" style={{ pointerEvents: 'none', left: 48, right: 320, top: 0, bottom: 0, paddingBottom: 92 }}>
+      <div className="pop-in" style={{
+        pointerEvents: 'auto',
+        width: 440,
+        padding: '12px 14px',
+        background: 'var(--color-bg-nav)',
+        borderRadius: 'var(--radius-button)',
+        boxShadow: 'var(--shadow-dialog)',
+      }}>
+        {/* Header row — no sparkle, tighter */}
+        <div className="flex items-start gap-2 mb-2">
+          <p className="t-body-b flex-1" style={{ color: 'var(--color-text-primary)', lineHeight: '18px' }}>{question}</p>
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="t-cap" style={{ color: 'var(--color-text-tertiary)' }}>{index} of {total}</span>
+            <button onClick={onClose} className="w-5 h-5 flex items-center justify-center ml-1"><Icon name="x" size={12} color="var(--color-text-secondary)" /></button>
+          </div>
+        </div>
+        {/* Options */}
+        <div className="flex flex-col gap-0.5">
+          {options.map((opt, i) => (
+            <button key={i} onClick={() => onAnswer(i)} className="flex items-center gap-2 text-left rounded-[6px] py-1 px-1.5 hover:bg-white/70 transition-colors">
+              <span className="w-5 h-5 rounded-[6px] flex items-center justify-center t-cap shrink-0" style={{ background: 'var(--color-bg-brand-soft)', color: 'var(--color-text-secondary)' }}>{i + 1}</span>
+              <span className="t-body" style={{ color: 'var(--color-text-primary)' }}>{opt}</span>
+            </button>
+          ))}
+        </div>
+        <hr className="my-2" style={{ borderColor: 'var(--color-border-strong)' }} />
+        {/* Free-text + Skip */}
+        <div className="flex items-center gap-2">
+          <div className="flex-1 flex items-center gap-2 pl-1.5">
+            <span className="w-5 h-5 rounded-[6px] flex items-center justify-center shrink-0" style={{ background: 'var(--color-bg-brand-soft)' }}>
+              <Icon name="plus" size={10} color="var(--color-text-secondary)" />
+            </span>
+            <span className="t-cap" style={{ color: 'var(--color-text-secondary)', opacity: 0.6 }}>Something else…</span>
+          </div>
+          <button onClick={onSkip} className="h-7 px-3 rounded-[8px] t-cap-b bg-white" style={{ border: '1px solid rgba(0,0,0,0.1)', color: 'var(--color-text-primary)' }}>Skip</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Plan-mode confirm/cancel toolbar — relates to the whole plan, not any single question.
+   Wrapped in the same cream pill background used by FloatingActionBar in state 1. */
+function PlanModeToolbar({ onConfirm, onCancel }) {
+  return (
+    <div className="absolute z-[55] flex justify-center pop-in" style={{ bottom: 22, left: 48, right: 320 }}>
+      <div className="flex items-center gap-2 px-2 py-2" style={{ background: 'var(--color-bg-brand-soft)', border: '1px solid #fff', borderRadius: 'var(--radius-action-bar)', boxShadow: 'var(--shadow-action-bar)' }}>
+        <button
+          onClick={onConfirm}
+          className="h-9 px-4 rounded-[8px] t-body-b text-white"
+          style={{ background: 'var(--color-brand)' }}>
+          Confirm plan
+        </button>
+        <button
+          onClick={onCancel}
+          className="h-9 px-4 rounded-[8px] t-body-b"
+          style={{ background: 'rgba(219,64,53,0.08)', color: 'var(--color-overdue)' }}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* TOAST                                                          */
+/* ============================================================== */
+function Toast({ message, onUndo }) {
+  return (
+    <div className="absolute top-6 left-1/2 toast-in z-[60] flex items-center gap-3 px-4 py-2.5 rounded-full"
+      style={{ background: '#1A1A1A', color: 'white', boxShadow: '0 6px 24px rgba(0,0,0,0.18)' }}>
+      <Icon name="circleCheck" size={16} color="var(--color-success)" />
+      <span className="t-body-b">{message}</span>
+      <button onClick={onUndo} className="t-body-b flex items-center gap-1" style={{ color: 'var(--color-brand)' }}>
+        <Icon name="undo" size={14} color="var(--color-brand)" />
+        Undo
+      </button>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* REVIEWER STEPPER                                               */
+/* ============================================================== */
+function ReviewerStepper({ index, onBack, onNext }) {
+  const state = STATES[index];
+  return (
+    <div className="reviewer-chrome">
+      <button onClick={onBack} disabled={index === 0} style={{ opacity: index === 0 ? 0.3 : 1 }}>
+        <Icon name="arrowLeft" size={12} color="white" />
+        Back
+      </button>
+      <span className="stateLabel">{STATE_LABELS[state]}</span>
+      <button onClick={onNext} disabled={index === STATES.length - 1} style={{ opacity: index === STATES.length - 1 ? 0.3 : 1 }}>
+        Next
+        <Icon name="arrowRight" size={12} color="white" />
+      </button>
+    </div>
+  );
+}
+
+/* ============================================================== */
+/* APP — state machine                                            */
+/* ============================================================== */
+function App() {
+  const [idx, setIdx] = useState(0);
+  const [animatedCount, setAnimatedCount] = useState(0); // for state 5 stagger
+  const [pillDismissed, setPillDismissed] = useState(false);
+  const [q1Answered, setQ1Answered] = useState(false); // morphs Tue/Wed mornings when true
+
+  // Reset q1Answered every time the user enters Q1 fresh (covers both forward and Back nav)
+  useEffect(() => {
+    if (STATES[idx] === 'ai_question_1') setQ1Answered(false);
+  }, [idx]);
+
+  // state 5 — stagger placements then advance to state 6 (ai_question_1)
+  useEffect(() => {
+    if (STATES[idx] !== 'ai_filling') return;
+    setAnimatedCount(0);
+    let count = 0;
+    const interval = setInterval(() => {
+      count += 1;
+      setAnimatedCount(count);
+      if (count >= aiPlacedTasks.length) {
+        clearInterval(interval);
+        const t = setTimeout(() => setIdx(STATES.indexOf('ai_question_1')), 500);
+        return () => clearTimeout(t);
+      }
+    }, 450);
+    return () => clearInterval(interval);
+  }, [idx]);
+
+  // state 8 — toast then auto-loop back to state 1
+  useEffect(() => {
+    if (STATES[idx] !== 'plan_confirmed') return;
+    const t = setTimeout(() => {
+      setPillDismissed(false);
+      setQ1Answered(false);
+      setIdx(0);
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [idx]);
+
+  const state = STATES[idx];
+  const goto = (name) => setIdx(STATES.indexOf(name));
+
+  /* ---------- LAYOUT MODES ---------- */
+  // States 0-2 → expanded nav + this-week calendar (+ optional FAB / pill / popover / report)
+  // States 3-7 → collapsed nav + next-week calendar + Tasks panel (no FAB)
+  const inPlanMode = idx >= STATES.indexOf('plan_mode_empty');
+
+  const isGlowing = idx >= STATES.indexOf('ai_filling') && idx < STATES.indexOf('plan_confirmed');
+  const isQuestion = state === 'ai_question_1' || state === 'ai_question_2';
+  const allAiVisible = state === 'ai_question_1' || state === 'ai_question_2' || state === 'plan_confirmed';
+
+  // Events to render on the calendar per state
+  let days, todayCol, baseEvents, animEvents = [], currentTimeRow = null, extraOverlay = null;
+  if (!inPlanMode) {
+    days = DAYS_THIS;
+    todayCol = 4;
+    baseEvents = thisWeekEvents;
+    currentTimeRow = 14; // Fri "now" line
+    if (state === 'calendar_idle' || state === 'review_popover') {
+      // pill anchored to Friday at 14:00
+      extraOverlay = (dayIdx) => dayIdx === 4 && !pillDismissed ? (
+        <WeeklyReviewPill key="pill" onClick={() => goto('review_popover')} onDismiss={() => setPillDismissed(true)} selected={state === 'review_popover'} />
+      ) : null;
+    }
+  } else {
+    days = DAYS_NEXT;
+    todayCol = null;
+    baseEvents = nextWeekRecurring;
+    // Pick placement based on Q1 outcome — Option 1 morphs Tue/Wed mornings to deep-work blocks
+    const placedTasks = q1Answered ? aiFinalPlacement : aiInitialPlacement;
+    if (state === 'ai_filling') {
+      // staggered animated tasks (always initial during the fill)
+      animEvents = aiInitialPlacement.slice(0, animatedCount);
+    } else if (allAiVisible) {
+      // show all planned + recurring (initial or final)
+      baseEvents = [...nextWeekRecurring, ...placedTasks];
+    }
+  }
+
+  return (
+    <Fragment>
+    <div className="state-fade-in" style={{ width: 1200, height: 800, display: 'flex', position: 'relative', overflow: 'hidden', background: 'white', borderRadius: 8, boxShadow: '0 8px 32px rgba(0,0,0,0.08)' }}>
+      <LeftNav collapsed={inPlanMode} />
+
+      {/* Main content area */}
+      <div className="flex-1 flex flex-col relative">
+        {state === 'review_report' ? (
+          <WeeklyReviewReport
+            onPlanNext={() => goto('plan_mode_empty')}
+            onClose={() => goto('calendar_idle')}
+          />
+        ) : (
+          <CalendarGrid
+            days={days}
+            todayCol={todayCol}
+            events={baseEvents}
+            animatedEvents={animEvents}
+            currentTimeRow={currentTimeRow}
+            glowing={isGlowing}
+            extraOverlay={extraOverlay}
+          />
+        )}
+      </div>
+
+      {/* Tasks panel — states 3-7 */}
+      {inPlanMode && state !== 'plan_confirmed' && (
+        <TasksPanel glowing={isGlowing} onAutoSchedule={state === 'plan_mode_empty' ? () => goto('ai_filling') : undefined} />
+      )}
+      {state === 'plan_confirmed' && (
+        <TasksPanel glowing={false} overdueState="empty" />
+      )}
+
+      {/* Popover */}
+      {state === 'review_popover' && (
+        <WeeklyReviewPopover
+          onOpenReview={() => goto('review_report')}
+          onPlanNext={() => goto('plan_mode_empty')}
+          onClose={() => goto('calendar_idle')}
+        />
+      )}
+
+      {/* FAB — states 0, 1, 3, 4 only (hidden during the report, dialogs, confirmation) */}
+      {['calendar_idle', 'review_popover', 'plan_mode_empty', 'ai_filling'].includes(state) && <FloatingActionBar />}
+
+      {/* AI question dialogs */}
+      {state === 'ai_question_1' && (
+        <AiQuestionDialog
+          question="Tuesdays & Wednesdays are your highest-output days. Want to protect mornings 9am to 12pm for deep work?"
+          options={['Yes, remember this for future weeks', 'Just this week', 'Let me pick the days and times']}
+          index={1} total={2}
+          onAnswer={(i) => {
+            if (i === 0) {
+              // Option 1: morph the calendar first, then advance to Q2 so the change is visible
+              setQ1Answered(true);
+              setTimeout(() => goto('ai_question_2'), 800);
+            } else {
+              goto('ai_question_2');
+            }
+          }}
+          onSkip={() => goto('ai_question_2')}
+          onClose={() => goto('ai_question_2')}
+        />
+      )}
+      {state === 'ai_question_2' && (
+        <AiQuestionDialog
+          question="3 overdue tasks have rolled for 2 weeks. What should we do with them?"
+          options={[
+            'Reschedule all 3 for this week',
+            "Reschedule “Q2 roadmap draft” only — drop the others",
+            "Drop all 3 — they're not happening",
+            'Let me decide each one',
+          ]}
+          index={2} total={2}
+          onAnswer={() => goto('plan_confirmed')}
+          onSkip={() => goto('plan_confirmed')}
+          onClose={() => goto('plan_confirmed')}
+        />
+      )}
+
+      {/* Plan-mode toolbar — Confirm relates to the whole plan, not the questions */}
+      {(state === 'ai_question_1' || state === 'ai_question_2') && (
+        <PlanModeToolbar
+          onConfirm={() => goto('plan_confirmed')}
+          onCancel={() => goto('calendar_idle')}
+        />
+      )}
+
+      {/* Toast — state 7 (plan_confirmed) */}
+      {state === 'plan_confirmed' && (
+        <Toast message="Plan confirmed for May 9–13" onUndo={() => goto('plan_mode_empty')} />
+      )}
+
+    </div>
+    {/* Reviewer stepper — sibling of the canvas, sits in the centered body flex column */}
+    <ReviewerStepper index={idx} onBack={() => setIdx(Math.max(0, idx - 1))} onNext={() => setIdx(Math.min(STATES.length - 1, idx + 1))} />
+    </Fragment>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
