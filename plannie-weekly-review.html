@@ -107,6 +107,21 @@
   }
   .ai-glow-off { box-shadow: none; transition: box-shadow 300ms ease; }
 
+  /* Click-to-advance indicator — soft pulsing ring on the next thing to click */
+  @keyframes clickPulse {
+    0%   { box-shadow: 0 0 0 0   rgba(226, 131, 0, 0.55); }
+    70%  { box-shadow: 0 0 0 12px rgba(226, 131, 0, 0); }
+    100% { box-shadow: 0 0 0 0   rgba(226, 131, 0, 0); }
+  }
+  .click-indicator {
+    animation: clickPulse 1.6s ease-out infinite;
+    position: relative;
+    z-index: 2;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .click-indicator { animation: none; box-shadow: 0 0 0 2px rgba(226, 131, 0, 0.85); }
+  }
+
   /* Event entrance animation (state 5 staggered placement) */
   @keyframes evIn { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
   /* Fade-in for any state */
@@ -158,6 +173,7 @@ const STATES = [
   'ai_filling',
   'ai_question_1',
   'ai_question_2',
+  'plan_review',
   'plan_confirmed',
 ];
 const STATE_LABELS = {
@@ -168,7 +184,8 @@ const STATE_LABELS = {
   ai_filling:      '5 · AI filling',
   ai_question_1:   '6 · AI question 1/2',
   ai_question_2:   '7 · AI question 2/2',
-  plan_confirmed:  '8 · Plan confirmed',
+  plan_review:     '8 · Review plan',
+  plan_confirmed:  '9 · Plan confirmed',
 };
 
 /* ============================================================== */
@@ -518,11 +535,11 @@ function FloatingActionBar() {
 /* ============================================================== */
 /* WEEKLY REVIEW PILL (State 1 — anchored Fri 14:00)              */
 /* ============================================================== */
-function WeeklyReviewPill({ onClick, onDismiss, selected }) {
+function WeeklyReviewPill({ onClick, onDismiss, selected, highlight }) {
   return (
     <button
       onClick={onClick}
-      className="pill-lift absolute left-1 right-1 rounded-[5px] px-2 py-1.5 flex items-start gap-1.5 z-20"
+      className={`pill-lift absolute left-1 right-1 rounded-[5px] px-2 py-1.5 flex items-start gap-1.5 z-20 ${highlight ? 'click-indicator' : ''}`}
       style={{
         top: (14 - 6) * HOUR_PX + 4, height: 46,
         background: 'var(--color-bg-brand-soft)', textAlign: 'left',
@@ -570,7 +587,7 @@ function MiniBarChart({ values, labels }) {
 /* ============================================================== */
 /* WEEKLY REVIEW POPOVER (State 2)                                */
 /* ============================================================== */
-function WeeklyReviewPopover({ onOpenReview, onPlanNext, onClose }) {
+function WeeklyReviewPopover({ onOpenReview, onPlanNext, onClose, highlightOpenReview }) {
   return (
     <div className="absolute pop-in z-40" style={{
       top: 258, left: 688,
@@ -616,7 +633,7 @@ function WeeklyReviewPopover({ onOpenReview, onPlanNext, onClose }) {
         </li>
       </ul>
       <div className="flex gap-2 mt-4">
-        <button onClick={onOpenReview} className="h-7 px-3 rounded-[8px] t-cap-b text-white" style={{ background: 'var(--color-brand)' }}>Open Review</button>
+        <button onClick={onOpenReview} className={`h-7 px-3 rounded-[8px] t-cap-b text-white ${highlightOpenReview ? 'click-indicator' : ''}`} style={{ background: 'var(--color-brand)' }}>Open Review</button>
         <button onClick={onPlanNext} className="h-7 px-3 rounded-[8px] t-cap-b bg-white" style={{ border: '1px solid rgba(0,0,0,0.1)' }}>Plan next week</button>
       </div>
     </div>
@@ -742,7 +759,7 @@ function TeamCard() {
   );
 }
 
-function WeeklyReviewReport({ onPlanNext, onClose }) {
+function WeeklyReviewReport({ onPlanNext, onClose, highlightPlanNext }) {
   return (
     <div className="flex-1 overflow-auto scroll-thin pop-in" style={{ background: '#F5F5F5' }}>
       <div className="px-10 pt-8 pb-12 max-w-[1180px] mx-auto">
@@ -753,7 +770,7 @@ function WeeklyReviewReport({ onPlanNext, onClose }) {
             <div className="t-body mt-1" style={{ color: 'var(--color-text-secondary)' }}>2nd - 6th May, 2026</div>
           </div>
           <div className="flex items-center gap-4">
-            <button onClick={onPlanNext} className="h-8 px-3 rounded-[8px] t-cap-b text-white" style={{ background: 'var(--color-brand)' }}>Plan next week</button>
+            <button onClick={onPlanNext} className={`h-8 px-3 rounded-[8px] t-cap-b text-white ${highlightPlanNext ? 'click-indicator' : ''}`} style={{ background: 'var(--color-brand)' }}>Plan next week</button>
             <button onClick={onClose} className="w-7 h-7 flex items-center justify-center"><Icon name="x" size={18} color="var(--color-text-primary)" /></button>
           </div>
         </div>
@@ -803,7 +820,7 @@ function AiInsightBlock({ children }) {
   );
 }
 
-function TasksPanel({ glowing, overdueState = 'open', onAutoSchedule }) {
+function TasksPanel({ glowing, overdueState = 'open', onAutoSchedule, highlightAutoSchedule }) {
   const overdueEmpty = overdueState === 'empty';
   const autoActive = glowing; // becomes disabled-looking while AI is filling
   return (
@@ -813,7 +830,7 @@ function TasksPanel({ glowing, overdueState = 'open', onAutoSchedule }) {
         <button
           disabled={autoActive}
           onClick={onAutoSchedule}
-          className="h-7 px-3 rounded-full flex items-center gap-1.5"
+          className={`h-7 px-3 rounded-full flex items-center gap-1.5 ${highlightAutoSchedule && !autoActive ? 'click-indicator' : ''}`}
           style={{
             background: autoActive ? 'var(--color-bg-brand-soft)' : 'white',
             border: '1.5px solid var(--color-brand)',
@@ -870,7 +887,7 @@ function TasksPanel({ glowing, overdueState = 'open', onAutoSchedule }) {
 /* ============================================================== */
 /* AI QUESTION DIALOG (states 5, 6)                                */
 /* ============================================================== */
-function AiQuestionDialog({ question, options, index, total, onAnswer, onSkip, onClose }) {
+function AiQuestionDialog({ question, options, index, total, onAnswer, onSkip, onClose, highlightOption, highlightSkip }) {
   // Constrain to the calendar portion: collapsed LeftNav (48) on the left, TasksPanel (320) on the right
   return (
     <div className="absolute z-50 flex items-end justify-center" style={{ pointerEvents: 'none', left: 48, right: 320, top: 0, bottom: 0, paddingBottom: 92 }}>
@@ -893,7 +910,7 @@ function AiQuestionDialog({ question, options, index, total, onAnswer, onSkip, o
         {/* Options */}
         <div className="flex flex-col gap-0.5">
           {options.map((opt, i) => (
-            <button key={i} onClick={() => onAnswer(i)} className="flex items-center gap-2 text-left rounded-[6px] py-1 px-1.5 hover:bg-white/70 transition-colors">
+            <button key={i} onClick={() => onAnswer(i)} className={`flex items-center gap-2 text-left rounded-[6px] py-1 px-1.5 hover:bg-white/70 transition-colors ${highlightOption === i ? 'click-indicator' : ''}`}>
               <span className="w-5 h-5 rounded-[6px] flex items-center justify-center t-cap shrink-0" style={{ background: 'var(--color-bg-brand-soft)', color: 'var(--color-text-secondary)' }}>{i + 1}</span>
               <span className="t-body" style={{ color: 'var(--color-text-primary)' }}>{opt}</span>
             </button>
@@ -908,7 +925,7 @@ function AiQuestionDialog({ question, options, index, total, onAnswer, onSkip, o
             </span>
             <span className="t-cap" style={{ color: 'var(--color-text-secondary)', opacity: 0.6 }}>Something else…</span>
           </div>
-          <button onClick={onSkip} className="h-7 px-3 rounded-[8px] t-cap-b bg-white" style={{ border: '1px solid rgba(0,0,0,0.1)', color: 'var(--color-text-primary)' }}>Skip</button>
+          <button onClick={onSkip} className={`h-7 px-3 rounded-[8px] t-cap-b bg-white ${highlightSkip ? 'click-indicator' : ''}`} style={{ border: '1px solid rgba(0,0,0,0.1)', color: 'var(--color-text-primary)' }}>Skip</button>
         </div>
       </div>
     </div>
@@ -917,13 +934,13 @@ function AiQuestionDialog({ question, options, index, total, onAnswer, onSkip, o
 
 /* Plan-mode confirm/cancel toolbar — relates to the whole plan, not any single question.
    Wrapped in the same cream pill background used by FloatingActionBar in state 1. */
-function PlanModeToolbar({ onConfirm, onCancel }) {
+function PlanModeToolbar({ onConfirm, onCancel, highlightConfirm }) {
   return (
     <div className="absolute z-[55] flex justify-center pop-in" style={{ bottom: 22, left: 48, right: 320 }}>
       <div className="flex items-center gap-2 px-2 py-2" style={{ background: 'var(--color-bg-brand-soft)', border: '1px solid #fff', borderRadius: 'var(--radius-action-bar)', boxShadow: 'var(--shadow-action-bar)' }}>
         <button
           onClick={onConfirm}
-          className="h-9 px-4 rounded-[8px] t-body-b text-white"
+          className={`h-9 px-4 rounded-[8px] t-body-b text-white ${highlightConfirm ? 'click-indicator' : ''}`}
           style={{ background: 'var(--color-brand)' }}>
           Confirm plan
         </button>
@@ -958,8 +975,9 @@ function Toast({ message, onUndo }) {
 /* ============================================================== */
 /* REVIEWER STEPPER                                               */
 /* ============================================================== */
-function ReviewerStepper({ index, onBack, onNext }) {
+function ReviewerStepper({ index, onBack, onNext, onRestart }) {
   const state = STATES[index];
+  const isFinal = index === STATES.length - 1;
   return (
     <div className="reviewer-chrome">
       <button onClick={onBack} disabled={index === 0} style={{ opacity: index === 0 ? 0.3 : 1 }}>
@@ -967,10 +985,17 @@ function ReviewerStepper({ index, onBack, onNext }) {
         Back
       </button>
       <span className="stateLabel">{STATE_LABELS[state]}</span>
-      <button onClick={onNext} disabled={index === STATES.length - 1} style={{ opacity: index === STATES.length - 1 ? 0.3 : 1 }}>
-        Next
-        <Icon name="arrowRight" size={12} color="white" />
-      </button>
+      {isFinal ? (
+        <button onClick={onRestart}>
+          <Icon name="undo" size={12} color="white" />
+          Restart
+        </button>
+      ) : (
+        <button onClick={onNext}>
+          Next
+          <Icon name="arrowRight" size={12} color="white" />
+        </button>
+      )}
     </div>
   );
 }
@@ -1006,16 +1031,13 @@ function App() {
     return () => clearInterval(interval);
   }, [idx]);
 
-  // state 8 — toast then auto-loop back to state 1
-  useEffect(() => {
-    if (STATES[idx] !== 'plan_confirmed') return;
-    const t = setTimeout(() => {
-      setPillDismissed(false);
-      setQ1Answered(false);
-      setIdx(0);
-    }, 3000);
-    return () => clearTimeout(t);
-  }, [idx]);
+  // plan_confirmed stays put — user explicitly clicks Restart in the reviewer chrome to loop back
+  const restart = () => {
+    setPillDismissed(false);
+    setQ1Answered(false);
+    setAnimatedCount(0);
+    setIdx(0);
+  };
 
   const state = STATES[idx];
   const goto = (name) => setIdx(STATES.indexOf(name));
@@ -1027,7 +1049,7 @@ function App() {
 
   const isGlowing = idx >= STATES.indexOf('ai_filling') && idx < STATES.indexOf('plan_confirmed');
   const isQuestion = state === 'ai_question_1' || state === 'ai_question_2';
-  const allAiVisible = state === 'ai_question_1' || state === 'ai_question_2' || state === 'plan_confirmed';
+  const allAiVisible = state === 'ai_question_1' || state === 'ai_question_2' || state === 'plan_review' || state === 'plan_confirmed';
 
   // Events to render on the calendar per state
   let days, todayCol, baseEvents, animEvents = [], currentTimeRow = null, extraOverlay = null;
@@ -1039,7 +1061,7 @@ function App() {
     if (state === 'calendar_idle' || state === 'review_popover') {
       // pill anchored to Friday at 14:00
       extraOverlay = (dayIdx) => dayIdx === 4 && !pillDismissed ? (
-        <WeeklyReviewPill key="pill" onClick={() => goto('review_popover')} onDismiss={() => setPillDismissed(true)} selected={state === 'review_popover'} />
+        <WeeklyReviewPill key="pill" onClick={() => goto('review_popover')} onDismiss={() => setPillDismissed(true)} selected={state === 'review_popover'} highlight={state === 'calendar_idle'} />
       ) : null;
     }
   } else {
@@ -1068,6 +1090,7 @@ function App() {
           <WeeklyReviewReport
             onPlanNext={() => goto('plan_mode_empty')}
             onClose={() => goto('calendar_idle')}
+            highlightPlanNext
           />
         ) : (
           <CalendarGrid
@@ -1084,7 +1107,7 @@ function App() {
 
       {/* Tasks panel — states 3-7 */}
       {inPlanMode && state !== 'plan_confirmed' && (
-        <TasksPanel glowing={isGlowing} onAutoSchedule={state === 'plan_mode_empty' ? () => goto('ai_filling') : undefined} />
+        <TasksPanel glowing={isGlowing} onAutoSchedule={state === 'plan_mode_empty' ? () => goto('ai_filling') : undefined} highlightAutoSchedule={state === 'plan_mode_empty'} />
       )}
       {state === 'plan_confirmed' && (
         <TasksPanel glowing={false} overdueState="empty" />
@@ -1096,6 +1119,7 @@ function App() {
           onOpenReview={() => goto('review_report')}
           onPlanNext={() => goto('plan_mode_empty')}
           onClose={() => goto('calendar_idle')}
+          highlightOpenReview
         />
       )}
 
@@ -1119,6 +1143,7 @@ function App() {
           }}
           onSkip={() => goto('ai_question_2')}
           onClose={() => goto('ai_question_2')}
+          highlightOption={0}
         />
       )}
       {state === 'ai_question_2' && (
@@ -1131,17 +1156,19 @@ function App() {
             'Let me decide each one',
           ]}
           index={2} total={2}
-          onAnswer={() => goto('plan_confirmed')}
-          onSkip={() => goto('plan_confirmed')}
-          onClose={() => goto('plan_confirmed')}
+          onAnswer={() => goto('plan_review')}
+          onSkip={() => goto('plan_review')}
+          onClose={() => goto('plan_review')}
+          highlightSkip
         />
       )}
 
       {/* Plan-mode toolbar — Confirm relates to the whole plan, not the questions */}
-      {(state === 'ai_question_1' || state === 'ai_question_2') && (
+      {(state === 'ai_question_1' || state === 'ai_question_2' || state === 'plan_review') && (
         <PlanModeToolbar
           onConfirm={() => goto('plan_confirmed')}
           onCancel={() => goto('calendar_idle')}
+          highlightConfirm={state === 'plan_review'}
         />
       )}
 
@@ -1152,7 +1179,7 @@ function App() {
 
     </div>
     {/* Reviewer stepper — sibling of the canvas, sits in the centered body flex column */}
-    <ReviewerStepper index={idx} onBack={() => setIdx(Math.max(0, idx - 1))} onNext={() => setIdx(Math.min(STATES.length - 1, idx + 1))} />
+    <ReviewerStepper index={idx} onBack={() => setIdx(Math.max(0, idx - 1))} onNext={() => setIdx(Math.min(STATES.length - 1, idx + 1))} onRestart={restart} />
     </Fragment>
   );
 }
